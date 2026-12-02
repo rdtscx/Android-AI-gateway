@@ -2,6 +2,18 @@
   {
     "assets": [
       {
+        "name": "ai-gateway-2.38.9-release.apk",
+        "size": 2341312,
+        "url": "https://github.com/rdtscx/Android-AI-gateway/releases/download/v2.38.9/ai-gateway-2.38.9-release.apk"
+      }
+    ],
+    "date": "2026-12-02T10:14:01Z",
+    "name": "v2.38.9",
+    "tag": "v2.38.9"
+  },
+  {
+    "assets": [
+      {
         "name": "ai-gateway-2.38.8-release.apk",
         "size": 2275776,
         "url": "https://github.com/rdtscx/Android-AI-gateway/releases/download/v2.38.8/ai-gateway-2.38.8-release.apk"
