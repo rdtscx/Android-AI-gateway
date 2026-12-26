@@ -393,7 +393,6 @@ class TraeAgentTaskTest {
     ): TraeProvider = TraeProvider(
         store = InMemoryKeyValueStore(),
         version = { TraeVersion() },
-        defaultModel = { "glm-5.2" },
         agentTaskKey = { key },
         chatTransport = transport,
         agentHost = { baseUrl },
@@ -439,7 +438,10 @@ class TraeAgentTaskTest {
             assertEquals("windows", h["x-device-type"])
             assertEquals("1", h["x-harness"])
             assertEquals("aha", h["x-bridge-transport"])
+            // SDK 请求头校验（2026-12-26 起）：两枚头必须存在且非空，缺任一被 403 4011 access_rejected [U002]
             assertTrue(Regex("^[0-9a-f]{16}$").matches(h["x-request-pin"].orEmpty()), h["x-request-pin"].orEmpty())
+            assertTrue(h["x-helios"].orEmpty().isNotBlank(), "缺 X-Helios 会被上游网关 4011 拒")
+            assertTrue(h["x-medusa"].orEmpty().isNotBlank(), "缺 X-Medusa 会被上游网关 4011 拒")
             assertTrue(Regex("^\\d+$").matches(h["x-requested-at"].orEmpty()), h["x-requested-at"].orEmpty())
             assertEquals("Cloud-IDE-JWT tok", h["authorization"], "SOLO 身份头要保留")
             assertEquals("tok", h["x-ide-token"])
@@ -509,6 +511,25 @@ class TraeAgentTaskTest {
     }
 
     @Test
+    fun `AUTO 下两条通道都 403 时保留 agent task 的拒绝而不是被 legacy 盖掉`() {
+        // llm_utils_chat 自 2026-12-21 起同样被端点级拒绕；旧实现无脑回退，
+        // 结果对客只剩 legacy 那句固定文案，task 的真实拒绝原因丢失。
+        val stub = StubServer { _, _, _ ->
+            403 to ("application/json" to """{"code":4011,"message":"access_rejected [U002]"}""")
+        }
+        try {
+            val p = provider(stub.baseUrl)
+            val call = p.openChat(providerAccount(), chatBody())
+            assertEquals(2, stub.hits.get(), "先 agent task 再 legacy 各一次")
+            assertTrue(stub.paths[0].endsWith(TraeAgentTask.EP_AGENT_TASK), stub.paths.toString())
+            assertTrue(stub.paths[1].endsWith(TraeConstants.EP_CHAT), stub.paths.toString())
+            assertTrue(call.status >= 400, "应回失败而不是假装成功：status=${call.status}")
+        } finally {
+            stub.stop()
+        }
+    }
+
+    @Test
     fun `AUTO 下 create_agent_task 回 403 access_rejected 时回退 llm_utils_chat`() {
         val stub = StubServer { path, _, _ ->
             if (path.endsWith(TraeAgentTask.EP_AGENT_TASK)) {
@@ -565,6 +586,10 @@ class TraeAgentTaskTest {
             p.openChat(providerAccount(), chatBody()).close()
             assertEquals(1, stub.hits.get())
             assertTrue(stub.paths[0].endsWith(TraeConstants.EP_CHAT))
+            // SDK 两枚头只属于 create_agent_task 网关校验：不得下沉到 llm_utils_chat
+            val h = stub.requestHeaders[0]
+            assertTrue(h["x-helios"].isNullOrEmpty(), "llm_utils_chat 不应带 X-Helios")
+            assertTrue(h["x-medusa"].isNullOrEmpty(), "llm_utils_chat 不应带 X-Medusa")
         } finally {
             stub.stop()
         }
@@ -588,7 +613,6 @@ class TraeAgentTaskTest {
             val p = TraeProvider(
                 store = InMemoryKeyValueStore(),
                 version = { TraeVersion() },
-                defaultModel = { "glm-5.2" },
                 agentTaskKey = null,
                 chatTransport = TraeChatTransport.AGENT_TASK,
                 agentHost = { stub.baseUrl },

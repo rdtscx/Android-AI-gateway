@@ -152,6 +152,11 @@ Material3 `ColorScheme`（页面取浅灰 `surface`、卡片取白色 `surfaceCo
 `AppSwitch` 在 Miuix 下换成胶囊开关，底栏换成 miuix `NavigationBar` / Material3 `NavigationBar`，
 悬浮玻璃栏只属于默认风格。新增页面只需用公共组件，三套风格自动都成立。
 
+MD3 的「我的」页列表项（`MeScreen` 的 `EditorialRow` / `EditorialSwitchRow`）在 MD3 下换成
+M3 列表范式：每条独立填充卡片（`surfaceContainerHighest` + `shapes.large`）、左侧 40dp 圆形 tonal 图标座
+（`Md3ListIcon`，色相由源色按 `hueOffset` 旋转派生）、导航项带 chevron；去掉编号与「· ENGLISH」后缀。
+分组标题在 MD3 下也去英文后缀，分组内卡片间距 8dp；图标座色板生成见 `md3TonalIconColors`（`Md3Style.kt`）。
+
 **两风格的自定义设置（按各自官方设计文档）**：
 - MD3：源色（seed，默认 M3 基线紫 `#6750A4`）、对比度档位（官方 contrast level：标准 / 中 / 高）、动态取色（与默认风格共用开关）。
 - Miuix：主题色（默认 HyperOS 蓝 `#3482FF`）、色板风格（官方 Material 色板变体）、色彩规格（2021 / 2025）、跟随系统壁纸取色。
@@ -175,7 +180,7 @@ TTL 缓存，保证真正重打上游；目录缓存仍保留最后一次成功�
 | `modelsError` | 整体异常 + 各失败供应商汇总（`供应商：原因`）；无账号时不报错，拉取失败即算失败 |
 
 可做的动画：按 `modelLoadStates` 画每供应商骨架屏、`Done` 后逐组点亮、`Failed` 组内错误态；
-`ModelsScreen` 现在的空态「还没有模型」在 `modelsLoading` 时应替换为骨架屏。
+`ModelsScreen` 的报错卡片会逐个列出 `Failed` 的供应商与原因（不只有汇总串的 `modelsError`）。
 注意：刷新发起时若已有旧目录，本次为静默刷新（不弹全屏 busy），旧数据先可见、新数据逐组替换。
 
 ### 存储键布局（EncryptedSharedPreferences）
@@ -189,7 +194,7 @@ settings/routing_groups.json       # 路由组与规则
 settings/model_pricing.json        # 模型价格表
 settings/middleware.json           # 请求改写（别名/system 追加/think 标签）
 clientkey/usage|window|cycle/...   # 密钥用量台账与限额窗口
-settings/provider/<id>.json        # 供应商设置（含 region 等 option）
+settings/provider/<id>.json        # 供应商设置（只含 enabled 与 options；旧版本的 defaultModel 已废除，读取时遇到残留会回写清掉）
 settings/proxy.json                # 代理配置（多套）与分流白名单
 settings/custom.json               # 自定义供应商配置
 settings/appearance.*              # 外观：明暗模式、动态取色、底色/金色 Hex、悬浮底栏、界面风格（uiStyle）、MD3 源色/对比度、Miuix 主题色/色板风格/色彩规格/跟随壁纸
@@ -305,8 +310,16 @@ Google 对同一个 refresh_token 的高频 token 换新有风控。0.1.53~0.1.5
 - ⚠️ **`llm_utils_chat` 自 2026-12-21 起可能被端点级拒绝**：HTTP 403 JSON `{"code":4011,"message":"access_rejected [U002]"}`。
   这不是账号问题、不是限流、不是凭证失效；分类为 `ErrorKind.ENDPOINT_REJECTED`（502 `upstream_endpoint_rejected`），
   网关快速失败：不冷却账号、不计熔断、不换号、不刷 token。判据见 `TraeErrors.isEndpointRejected`（403 + JSON + `access_rejected`，不匹配裸 4011 / 429）。
+  流内 `event:error` 的 `4011 + access_rejected` 同样归 `ENDPOINT_REJECTED`（见 `SoloStreamError.kind`），对客文案统一走
+  `SoloStreamError.userMessage()`，不会落成「上游限流」。
+- ⚠️ **`create_agent_task` 自 2026-12-26 04:41 CST 起要带 SDK 两枚头 `X-Helios` + `X-Medusa`**：
+  缺任一或值为空串，Trae CN 网关会在进入模型前直接回 HTTP 403 `{"code":4011,"message":"access_rejected [U002]"}`；
+  两者一起带非空值即恢复 200 SSE（`TraeHeaders.agentTask`，值按同源 trace 生成；实测只校验「存在且非空」，
+  取值格式未验证）。这两枚头**不得下沉到 `solo`**：`llm_utils_chat` 即使补上仍 403。来源：magpie#2998 / dsh#301。
 - 对话默认走官方桌面客户端的 `POST /api/agent/v3/create_agent_task`（`TraeChatTransport.AUTO`：CN + 无图 + 有密钥），
   AES-256-GCM 加密体 + `TraeClient/TTNet` 3.4.38 头；失败属于 4011/access_rejected 类时回退 `llm_utils_chat`。
+  两条通道都被端点拒绝时**保留 `create_agent_task` 的那条错误**：legacy 的文案是固定套话，无脑回退会把它盖掉，
+  日志里就只剩「端点风控」、查不出本次真实拒绝原因。
   根密钥在 `TraeAgentTaskKey`（掩码存放，来源见 THIRD-PARTY-NOTICES），`ProviderBootstrap` 注入。
   同一 `session_id` 最多 3 轮，第 4 轮上游回流 `4000105`；收到且未产出时换新 session 同账号重发一次。
   未实现：Max 模式 6 字段、图片上传三步链路（含图请求仍走 `llm_utils_chat`）、Global 仍走 `llm_utils_chat`。
